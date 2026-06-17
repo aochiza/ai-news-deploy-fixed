@@ -1,0 +1,80 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai_news_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_DB: ai_news_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - ai_news_network
+
+  backend:
+    build:
+      context: ./ai-news_backend
+      dockerfile: Dockerfile
+    container_name: ai_news_backend
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: postgres
+      DB_PASSWORD: postgres123
+      DB_NAME: ai_news_db
+      DB_SSLMODE: disable
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8080
+      JWT_SECRET: your-super-secret-jwt-key-change-this
+      JWT_EXPIRE_HOURS: 24
+      # "*" подходит для одного сервера со связкой Nginx-проксирования (см. nginx.conf).
+      # Если фронт и бэк на разных доменах, укажите конкретные origin через запятую,
+      # например: https://my-frontend.com,https://www.my-frontend.com
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ai_news_network
+
+  frontend:
+    build:
+      context: ./ai_news
+      dockerfile: Dockerfile
+      args:
+        # По умолчанию пусто -> фронт использует относительный путь '/api',
+        # который Nginx (nginx.conf) проксирует на контейнер backend.
+        # Если backend на отдельном домене, передайте сюда полный URL, например:
+        # VITE_BACKEND_URL=https://api.my-site.com/api
+        VITE_BACKEND_URL: ${VITE_BACKEND_URL:-}
+        # Ключ для API генерации новостей (text.pollinations.ai).
+        # ОБЯЗАТЕЛЬНО передавайте через .env, который в .gitignore — не коммитьте ключ в репозиторий,
+        # он попадёт в собранный JS-бандл и будет виден всем, кто открывает сайт (это нормально для
+        # клиентских API-ключей такого типа, но сам ключ всё равно не должен светиться в git-истории).
+        VITE_POLLINATIONS_KEY: ${VITE_POLLINATIONS_KEY:-}
+    container_name: ai_news_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - ai_news_network
+
+volumes:
+  postgres_data:
+
+networks:
+  ai_news_network:
+    driver: bridge
